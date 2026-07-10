@@ -18,7 +18,8 @@ This repository solves the problem: GitHub Actions periodically downloads the AP
 2. Downloads the APK from [official source](https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk)
 3. Uses [androguard](https://github.com/androguard/androguard) to read `versionName` and `versionCode` from the APK's binary manifest
 4. Checks if a release with that tag (`versionName`) already exists
-5. If the version is new — creates a GitHub Release tagged with `versionName` and attaches the APK; `versionCode` is included in the release description for reference
+5. If the version is new — creates a GitHub Release tagged with `versionName` and attaches the APK (named `battery-guru-<version>-community.apk`); `versionCode` is included in the release description for reference
+6. **Cleans up old releases**: all previous releases and their tags are deleted, keeping only the latest version. This prevents tag clutter and ensures Obtainium always points to the most recent release.
 
 ## Connecting in Obtainium
 
