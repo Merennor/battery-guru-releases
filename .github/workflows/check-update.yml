@@ -12,7 +12,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Download APK
         run: |
@@ -20,7 +20,7 @@ jobs:
             "https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk"
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.14'
 
@@ -37,21 +37,24 @@ jobs:
           print(f"version_code={a.get_androidversion_code()}")
           EOF
 
-      - name: Get latest existing release tag
-        id: latest
+      - name: Check if this version already released
+        id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag=$(gh release list --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null || true)
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "${{ steps.version.outputs.version_name }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Create release if version changed
-        if: steps.version.outputs.version_code != steps.latest.outputs.tag
+      - name: Create release if new version
+        if: steps.check.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mv battery-guru.apk "battery-guru-${{ steps.version.outputs.version_name }}.apk"
-          gh release create "${{ steps.version.outputs.version_code }}" \
+          gh release create "${{ steps.version.outputs.version_name }}" \
             "battery-guru-${{ steps.version.outputs.version_name }}.apk" \
             --title "Battery Guru ${{ steps.version.outputs.version_name }} (community)" \
-            --notes "Auto-mirrored from paget96projects.com. Not an official release (community version)."
+            --notes "Auto-mirrored community version from paget96projects.com (versionCode: ${{ steps.version.outputs.version_code }}). Not an official release."
