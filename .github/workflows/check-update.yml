@@ -1,0 +1,57 @@
+name: Check Battery Guru Update
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  check-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download APK
+        run: |
+          curl -sL -o battery-guru.apk \
+            "https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install androguard
+        run: pip install --quiet androguard
+
+      - name: Extract version info
+        id: version
+        run: |
+          python3 <<'EOF' >> "$GITHUB_OUTPUT"
+          from androguard.core.apk import APK
+          a = APK("battery-guru.apk")
+          print(f"version_name={a.get_androidversion_name()}")
+          print(f"version_code={a.get_androidversion_code()}")
+          EOF
+
+      - name: Get latest existing release tag
+        id: latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=$(gh release list --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null || true)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create release if version changed
+        if: steps.version.outputs.version_code != steps.latest.outputs.tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mv battery-guru.apk "battery-guru-${{ steps.version.outputs.version_name }}.apk"
+          gh release create "${{ steps.version.outputs.version_code }}" \
+            "battery-guru-${{ steps.version.outputs.version_name }}.apk" \
+            --title "Battery Guru ${{ steps.version.outputs.version_name }} (community)" \
+            --notes "Auto-mirrored from paget96projects.com. Not an official release (community version)."
