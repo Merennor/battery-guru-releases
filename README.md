@@ -1,6 +1,6 @@
-# Battery Guru Releases (Unofficial Mirror // Community)
+# Battery Guru Community Releases (Unofficial Mirror)
 
-An automatic APK mirror for [Battery Guru](https://paget96projects.com/) (Community Version) to track updates via [Obtainium](https://github.com/ImranR98/Obtainium).
+An automatic APK mirror for [Battery Guru](https://paget96projects.com/applications/batteryguru) (Community Version) to track updates via [Obtainium](https://github.com/ImranR98/Obtainium).
 
 ## Why This Exists
 
@@ -14,8 +14,8 @@ This repository solves the problem: GitHub Actions periodically downloads the AP
 
 ## How It Works
 
-1. Check-Update workflow runs on a schedule (every 6 hours)
-2. Downloads the APK from `https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk`
+1. check-update workflow runs on a schedule (every 6 hours)
+2. Downloads the APK from [official source](https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk)
 3. Uses [androguard](https://github.com/androguard/androguard) to read `versionName` and `versionCode` from the APK's binary manifest
 4. Checks if a release with that tag (`versionName`) already exists
 5. If the version is new — creates a GitHub Release tagged with `versionName` and attaches the APK; `versionCode` is included in the release description for reference
@@ -31,5 +31,5 @@ This repository solves the problem: GitHub Actions periodically downloads the AP
 
 ## Limitations
 
-- **This is an unofficial mirror, not affiliated with the Battery Guru developer**
+- **This is an unofficial mirror, not affiliated with the Battery Guru developer (paget96)**
 - Functionality depends on the source URL being accessible and on the APK structure not changing so much that androguard can no longer parse the manifest
