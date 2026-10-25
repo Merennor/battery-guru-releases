@@ -12,7 +12,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download APK
         run: |
@@ -20,9 +20,9 @@ jobs:
             "https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk"
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: '3.13'
 
       - name: Install androguard
         run: pip install --quiet androguard
@@ -53,11 +53,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mv battery-guru.apk "battery-guru-${{ steps.version.outputs.version_name }}-community.apk"
+          mv battery-guru.apk "battery-guru-${{ steps.version.outputs.version_name }}-${{ steps.version.outputs.version_code }}-community.apk"
           gh release create "${{ steps.version.outputs.version_name }}" \
-            "battery-guru-${{ steps.version.outputs.version_name }}-community.apk" \
-            --title "${{ steps.version.outputs.version_name }} (community)" \
-            --notes "Auto-mirrored community version from paget96projects.com (versionCode: ${{ steps.version.outputs.version_code }}). Not an official release."
+            "battery-guru-${{ steps.version.outputs.version_name }}-${{ steps.version.outputs.version_code }}-community.apk" \
+            --title "${{ steps.version.outputs.version_name }}"
  
       - name: Delete old releases and tags, keep only latest
         if: steps.check.outputs.exists == 'false'
