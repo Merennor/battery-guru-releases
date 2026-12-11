@@ -2,71 +2,203 @@ name: Check Battery Guru Update
 
 on:
   schedule:
+    # Every 6 hours, plus one daily run that always downloads the APK so a stale
+    # or missing Last-Modified header can never stall the mirror for long.
     - cron: '0 */6 * * *'
+    - cron: '0 9 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Download the APK even if the source looks unchanged'
+        type: boolean
+        default: true
+
+concurrency:
+  group: check-update
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  APK_URL: https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk
+  APK_PACKAGE: com.paget96.batteryguru
+  APK_FILE: battery-guru.apk
+  # Pinned: an unpinned androguard major release can silently break parsing.
+  ANDROGUARD_VERSION: '4.1.4'
 
 jobs:
   check-and-release:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      # Skip the 16 MB download when the source has not changed since the last
+      # verified release.
+      - name: Check whether the source changed
+        id: source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ github.event.schedule == '0 9 * * *' || inputs.force }}
+        run: |
+          set -euo pipefail
+
+          headers=$(curl -fsSIL --retry 3 --retry-all-errors --max-time 60 "$APK_URL" | tr -d '\r')
+          last_modified=$(printf '%s\n' "$headers" | sed -n 's/^[Ll]ast-[Mm]odified: *//p' | tail -1)
+          content_length=$(printf '%s\n' "$headers" | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tail -1)
+          echo "Source: last-modified='$last_modified' content-length='$content_length'"
+
+          recorded=""
+          tag=$(gh release list --limit 1 --json tagName -q '.[0].tagName // ""')
+          if [ -n "$tag" ]; then
+            body=$(gh release view "$tag" --json body -q '.body // ""')
+            recorded=$(printf '%s\n' "$body" | sed -n 's/^sourceLastModified: *//p' | head -1)
+          fi
+          echo "Recorded for '${tag:-no release}': '$recorded'"
+
+          # Never gate on content-length alone: a rebuild can have an identical size.
+          changed=true
+          if [ "$FORCE" != "true" ] && [ -n "$last_modified" ] && [ "$last_modified" = "$recorded" ]; then
+            changed=false
+          fi
+
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "last_modified=$last_modified" >> "$GITHUB_OUTPUT"
+          echo "content_length=$content_length" >> "$GITHUB_OUTPUT"
+          echo "recorded=$recorded" >> "$GITHUB_OUTPUT"
+          echo "Source changed: $changed"
 
       - name: Download APK
+        if: steps.source.outputs.changed == 'true'
+        env:
+          EXPECTED_SIZE: ${{ steps.source.outputs.content_length }}
         run: |
-          curl -sL -o battery-guru.apk \
-            "https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk"
+          set -euo pipefail
+
+          curl -fsSL --retry 3 --retry-all-errors --max-time 300 -o "$APK_FILE" "$APK_URL"
+
+          size=$(wc -c < "$APK_FILE")
+          echo "Downloaded $size bytes (source reported '${EXPECTED_SIZE:-unknown}')"
+          if [ -n "$EXPECTED_SIZE" ] && [ "$size" -ne "$EXPECTED_SIZE" ]; then
+            echo "::warning::Downloaded size differs from the reported content-length"
+          fi
+
+      - name: Checkout
+        if: steps.source.outputs.changed == 'true'
+        uses: actions/checkout@v7
 
       - name: Set up Python
+        if: steps.source.outputs.changed == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
       - name: Install androguard
-        run: pip install --quiet androguard
+        if: steps.source.outputs.changed == 'true'
+        run: pip install --quiet --disable-pip-version-check "androguard==$ANDROGUARD_VERSION"
 
-      - name: Extract version info
+      - name: Extract and validate version info
         id: version
-        run: |
-          python3 <<'EOF' >> "$GITHUB_OUTPUT"
-          from androguard.core.apk import APK
-          a = APK("battery-guru.apk")
-          print(f"version_name={a.get_androidversion_name()}")
-          print(f"version_code={a.get_androidversion_code()}")
-          EOF
+        if: steps.source.outputs.changed == 'true'
+        run: python3 .github/scripts/extract_version.py "$APK_FILE"
 
-      - name: Check if this version already released
+      - name: Check if this version is already released
         id: check
+        if: steps.source.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version_name }}
+          CODE: ${{ steps.version.outputs.version_code }}
         run: |
-          if gh release view "${{ steps.version.outputs.version_name }}" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+
+          state=new
+          tags=$(gh release list --limit 200 --json tagName -q '.[].tagName')
+          if printf '%s\n' "$tags" | grep -Fxq -- "$VERSION"; then
+            state=up-to-date
+            body=$(gh release view "$VERSION" --json body -q '.body // ""')
+            released_code=$(printf '%s\n' "$body" | sed -n 's/^versionCode: *//p' | head -1)
+            # Same versionName but a newer versionCode means a rebuild was shipped.
+            if [ -n "$released_code" ] && [ "$released_code" -lt "$CODE" ]; then
+              state=rebuild
+            fi
           fi
 
-      - name: Create release if new version
-        if: steps.check.outputs.exists == 'false'
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "Version $VERSION (code $CODE): $state"
+
+      - name: Publish release
+        if: steps.check.outputs.state == 'new' || steps.check.outputs.state == 'rebuild'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version_name }}
+          CODE: ${{ steps.version.outputs.version_code }}
+          STATE: ${{ steps.check.outputs.state }}
+          LAST_MODIFIED: ${{ steps.source.outputs.last_modified }}
+          CONTENT_LENGTH: ${{ steps.source.outputs.content_length }}
         run: |
-          mv battery-guru.apk "battery-guru-${{ steps.version.outputs.version_name }}-${{ steps.version.outputs.version_code }}-community.apk"
-          gh release create "${{ steps.version.outputs.version_name }}" \
-            "battery-guru-${{ steps.version.outputs.version_name }}-${{ steps.version.outputs.version_code }}-community.apk" \
-            --title "${{ steps.version.outputs.version_name }}"
- 
+          set -euo pipefail
+
+          asset="battery-guru-${VERSION}-${CODE}-community.apk"
+          mv "$APK_FILE" "$asset"
+          sha=$(sha256sum "$asset" | cut -d' ' -f1)
+
+          SHA="$sha" bash .github/scripts/release_notes.sh > notes.md
+
+          if [ "$STATE" = "new" ]; then
+            gh release create "$VERSION" "$asset" --title "$VERSION" --notes-file notes.md
+          else
+            echo "Replacing the asset for existing tag $VERSION (versionCode $CODE)"
+            gh release upload "$VERSION" "$asset" --clobber
+            gh release edit "$VERSION" --notes-file notes.md
+          fi
+
+          {
+            echo "### Battery Guru $VERSION"
+            echo
+            echo "- versionCode: $CODE"
+            echo "- action: $STATE"
+            echo "- sha256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # One-time backfill for the release published before these notes existed.
+      - name: Record the source state on the current release
+        if: steps.check.outputs.state == 'up-to-date' && steps.source.outputs.recorded == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version_name }}
+          CODE: ${{ steps.version.outputs.version_code }}
+          LAST_MODIFIED: ${{ steps.source.outputs.last_modified }}
+          CONTENT_LENGTH: ${{ steps.source.outputs.content_length }}
+        run: |
+          set -euo pipefail
+
+          sha=$(sha256sum "$APK_FILE" | cut -d' ' -f1)
+          {
+            gh release view "$VERSION" --json body -q '.body // ""'
+            echo
+            SHA="$sha" bash .github/scripts/release_notes.sh
+          } > notes.md
+
+          gh release edit "$VERSION" --notes-file notes.md
+          echo "Recorded source metadata on release $VERSION" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Delete old releases and tags, keep only latest
-        if: steps.check.outputs.exists == 'false'
+        if: steps.check.outputs.state == 'new'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version_name }}
         run: |
-          latest="${{ steps.version.outputs.version_name }}"
+          set -euo pipefail
+
+          latest="$VERSION"
           for tag in $(gh release list --limit 100 --json tagName -q '.[].tagName'); do
             if [ "$tag" != "$latest" ]; then
               echo "Deleting old release: $tag"
               gh release delete "$tag" --yes --cleanup-tag
             fi
           done
+
+      - name: Report an unchanged or already mirrored source
+        if: steps.source.outputs.changed == 'false' || steps.check.outputs.state == 'up-to-date'
+        run: |
+          echo "Source unchanged or already mirrored; nothing to publish." >> "$GITHUB_STEP_SUMMARY"
