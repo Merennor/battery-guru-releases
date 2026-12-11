@@ -19,7 +19,7 @@ This repository solves the problem: GitHub Actions periodically downloads the AP
 3. Otherwise it downloads the APK from the [official source](https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk) and checks that it is a real, intact APK (zip integrity, `AndroidManifest.xml`, expected package id) before anything is published
 4. Uses [androguard](https://github.com/androguard/androguard) (pinned version) to read `versionName` and `versionCode` from the APK's binary manifest, and validates both before using them
 5. Compares against the existing release: a new `versionName` creates a release, a higher `versionCode` under the same `versionName` replaces the asset of the existing release, and an unchanged build is skipped
-6. A new release is tagged with `versionName` and the APK is attached as `battery-guru-<version>-<versionCode>-community.apk`; the release notes record `versionCode`, package id, sha256 and the source's last modification time
+6. A new release is tagged with `versionName` and the APK is attached as `battery-guru-<version>-<versionCode>-community.apk`; the release notes carry only the file's sha256 and the source's last modification time
 7. **Cleans up old releases**: after publishing a new version, all previous releases and their tags are deleted, keeping only the latest. This prevents tag clutter and ensures Obtainium always points to the most recent release.
 
 ## Connecting in Obtainium

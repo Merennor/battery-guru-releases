@@ -115,8 +115,14 @@ jobs:
           tags=$(gh release list --limit 200 --json tagName -q '.[].tagName')
           if printf '%s\n' "$tags" | grep -Fxq -- "$VERSION"; then
             state=up-to-date
-            body=$(gh release view "$VERSION" --json body -q '.body // ""')
-            released_code=$(printf '%s\n' "$body" | sed -n 's/^versionCode: *//p' | head -1)
+            # versionCode from the asset name (battery-guru-<version>-<code>-community.apk),
+            # falling back to the notes of releases written by older versions.
+            assets=$(gh release view "$VERSION" --json assets -q '.assets[].name')
+            released_code=$(printf '%s\n' "$assets" | sed -n 's/^battery-guru-.*-\([0-9]\{1,\}\)-community\.apk$/\1/p' | head -1)
+            if [ -z "$released_code" ]; then
+              body=$(gh release view "$VERSION" --json body -q '.body // ""')
+              released_code=$(printf '%s\n' "$body" | sed -n 's/^versionCode: *//p' | head -1)
+            fi
             # Same versionName but a newer versionCode means a rebuild was shipped.
             if [ -n "$released_code" ] && [ "$released_code" -lt "$CODE" ]; then
               state=rebuild
@@ -134,7 +140,6 @@ jobs:
           CODE: ${{ steps.version.outputs.version_code }}
           STATE: ${{ steps.check.outputs.state }}
           LAST_MODIFIED: ${{ steps.source.outputs.last_modified }}
-          CONTENT_LENGTH: ${{ steps.source.outputs.content_length }}
         run: |
           set -euo pipefail
 
@@ -149,6 +154,13 @@ jobs:
           else
             echo "Replacing the asset for existing tag $VERSION (versionCode $CODE)"
             gh release upload "$VERSION" "$asset" --clobber
+            # The new filename carries a new versionCode, so --clobber cannot
+            # replace the previous build; drop it so Obtainium cannot pick it.
+            for old in $(gh release view "$VERSION" --json assets -q '.assets[].name'); do
+              if [ "$old" != "$asset" ]; then
+                gh release delete-asset "$VERSION" "$old" --yes
+              fi
+            done
             gh release edit "$VERSION" --notes-file notes.md
           fi
 
@@ -166,9 +178,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version_name }}
-          CODE: ${{ steps.version.outputs.version_code }}
           LAST_MODIFIED: ${{ steps.source.outputs.last_modified }}
-          CONTENT_LENGTH: ${{ steps.source.outputs.content_length }}
         run: |
           set -euo pipefail
 
