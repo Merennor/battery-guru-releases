@@ -24,6 +24,9 @@ env:
   APK_URL: https://paget96projects.com/api/static/uploads/battery_guru/battery-guru.apk
   APK_PACKAGE: com.paget96.batteryguru
   APK_FILE: battery-guru.apk
+  # checkout is conditional and happens after the first gh call, so gh cannot
+  # infer the repository from a git remote.
+  GH_REPO: ${{ github.repository }}
   # Pinned: an unpinned androguard major release can silently break parsing.
   ANDROGUARD_VERSION: '4.1.4'
 
