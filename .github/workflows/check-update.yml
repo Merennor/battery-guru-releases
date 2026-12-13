@@ -70,6 +70,12 @@ jobs:
           echo "recorded=$recorded" >> "$GITHUB_OUTPUT"
           echo "Source changed: $changed"
 
+      # checkout runs with clean: true and empties the workspace, so it has to
+      # happen before the APK is downloaded.
+      - name: Checkout
+        if: steps.source.outputs.changed == 'true'
+        uses: actions/checkout@v7
+
       - name: Download APK
         if: steps.source.outputs.changed == 'true'
         env:
@@ -84,10 +90,6 @@ jobs:
           if [ -n "$EXPECTED_SIZE" ] && [ "$size" -ne "$EXPECTED_SIZE" ]; then
             echo "::warning::Downloaded size differs from the reported content-length"
           fi
-
-      - name: Checkout
-        if: steps.source.outputs.changed == 'true'
-        uses: actions/checkout@v7
 
       - name: Set up Python
         if: steps.source.outputs.changed == 'true'
